@@ -1,0 +1,41 @@
+# Browser fleet for the chaos harness.
+#
+# Always used together with docker-compose.sut.yml so both share one project and one network, even
+# when CHAOS_SUT=external and no SUT service is started. The service is scaled per scenario:
+#
+#   docker compose -p jitsi-chaos -f docker-compose.sut.yml -f docker-compose.clients.yml \
+#       up -d --force-recreate --scale client=<n> client
+#
+# Each container hosts CHAOS_CLIENTS_PER_CONTAINER WebDriver sessions. Host ports are ephemeral and
+# discovered with `docker compose port`, so several runs can coexist on one machine.
+#
+# The image is used unmodified: network faults are applied from a short-lived sidecar that joins this
+# container's network namespace (see Dockerfile.netadmin), so neither extra tooling nor the
+# NET_ADMIN capability is needed here.
+
+services:
+  client:
+    image: ${CHAOS_CLIENT_IMAGE:-selenium/standalone-chromium:latest}
+    # Chromium needs a large /dev/shm; the default 64 MB causes renderer crashes that would show up
+    # as spurious media outages.
+    shm_size: 1gb
+    environment:
+      # Several sessions per node, so a 10 participant tier needs only two containers.
+      SE_NODE_MAX_SESSIONS: ${CHAOS_CLIENTS_PER_CONTAINER:-5}
+      SE_NODE_OVERRIDE_MAX_SESSIONS: "true"
+      # Long enough that a session is never reaped while a fault is blackholing its container.
+      SE_NODE_SESSION_TIMEOUT: 1800
+      SE_SESSION_REQUEST_TIMEOUT: 600
+      SE_START_XVFB: "true"
+      TZ: UTC
+    volumes:
+      # Chromium's fake audio device reads this WAV, so senders emit real audio energy. Without it
+      # every inbound audio stream would be digital silence and the audio usability check could not
+      # distinguish "receiving audio" from "receiving nothing".
+      - ../../resources:/opt/chaos-resources:ro
+    ports:
+      # Ephemeral host port; resolved by infra/clients.ts via `docker compose port client <n> 4444`.
+      - "127.0.0.1::4444"
+    networks:
+      - chaos
+    restart: "no"

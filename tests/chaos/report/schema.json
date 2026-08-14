@@ -1,0 +1,479 @@
+{
+    "$schema": "https://json-schema.org/draft/2020-12/schema",
+    "$id": "https://jitsi.org/schemas/chaos-report-1.json",
+    "title": "Jitsi chaos test report",
+    "description": "Machine-readable result of a chaos run. The TypeScript counterpart is IChaosReport in tests/chaos/types.ts; the two must be kept in step. Consumers should key off `outcome` for pass/fail and off `scenarios[].diagnoses` plus `runLevelDiagnoses` for attribution.",
+    "type": "object",
+    "additionalProperties": false,
+    "required": [
+        "createdAt",
+        "durationMs",
+        "environment",
+        "outcome",
+        "runId",
+        "runLevelDiagnoses",
+        "scenarios",
+        "schemaVersion",
+        "seed",
+        "sloSummary"
+    ],
+    "properties": {
+        "createdAt": {
+            "type": "string",
+            "format": "date-time",
+            "description": "When the run started."
+        },
+        "durationMs": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "Wall-clock duration of the whole run."
+        },
+        "environment": { "$ref": "#/$defs/environment" },
+        "outcome": { "$ref": "#/$defs/outcome" },
+        "runId": {
+            "type": "string",
+            "description": "Unique identifier for this run."
+        },
+        "runLevelDiagnoses": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/diagnosis" },
+            "description": "Conclusions drawn from comparing scenarios with each other, such as a healthy two-participant conference alongside a broken three-participant one."
+        },
+        "scenarios": {
+            "type": "array",
+            "items": { "$ref": "#/$defs/scenario" }
+        },
+        "schemaVersion": {
+            "type": "integer",
+            "const": 1,
+            "description": "Bumped when this shape changes incompatibly."
+        },
+        "seed": {
+            "type": "integer",
+            "description": "Seed that produced the fault schedule. Re-running with the same seed and tiers reproduces the same schedule."
+        },
+        "sloSummary": { "$ref": "#/$defs/sloSummary" }
+    },
+    "$defs": {
+        "outcome": {
+            "enum": [ "error", "fail", "pass", "skipped" ]
+        },
+        "mediaKind": {
+            "enum": [ "audio", "video" ]
+        },
+        "component": {
+            "enum": [ "client-cpu", "client-network", "jicofo", "jvb", "prosody", "turn", "unknown", "web" ],
+            "description": "The component a diagnosis blames."
+        },
+        "faultType": {
+            "enum": [
+                "bandwidth_limit",
+                "cpu_throttle",
+                "jvb_restart",
+                "nic_down",
+                "packet_latency",
+                "packet_loss",
+                "udp_block",
+                "websocket_interrupt"
+            ]
+        },
+        "environment": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "baseUrl", "cpuCount", "nodeVersion", "platform", "sutMode", "totalMemoryMb" ],
+            "properties": {
+                "baseUrl": { "type": "string" },
+                "browserVersion": { "type": "string" },
+                "cpuCount": { "type": "integer", "minimum": 1 },
+                "dockerVersion": { "type": "string" },
+                "images": {
+                    "type": "object",
+                    "additionalProperties": { "type": "string" },
+                    "description": "Digest-pinned references of the images that ran, so a result stays attributable even when a floating tag was requested."
+                },
+                "nodeVersion": { "type": "string" },
+                "platform": { "type": "string" },
+                "sutMode": {
+                    "enum": [ "external", "managed" ],
+                    "description": "Whether the harness owned the deployment. Server-side faults are skipped in external mode."
+                },
+                "totalMemoryMb": { "type": "integer", "minimum": 0 }
+            }
+        },
+        "sloSummary": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "errors", "passed", "skipped", "warnings" ],
+            "properties": {
+                "errors": { "type": "integer", "minimum": 0 },
+                "passed": { "type": "integer", "minimum": 0 },
+                "skipped": { "type": "integer", "minimum": 0 },
+                "warnings": { "type": "integer", "minimum": 0 }
+            }
+        },
+        "scenarioConfig": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "baselineMs",
+                "chaosMs",
+                "channelLastN",
+                "description",
+                "faultTypes",
+                "id",
+                "p2pEnabled",
+                "participants",
+                "recoveryMs",
+                "senders"
+            ],
+            "properties": {
+                "baselineMs": { "type": "integer", "minimum": 0 },
+                "chaosMs": { "type": "integer", "minimum": 0 },
+                "channelLastN": {
+                    "type": "integer",
+                    "description": "-1 subscribes to every sender."
+                },
+                "description": { "type": "string" },
+                "faultTypes": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/faultType" }
+                },
+                "id": { "type": "string" },
+                "p2pEnabled": {
+                    "type": "boolean",
+                    "description": "True only for the two-participant control tier, which never uses the bridge."
+                },
+                "participants": { "type": "integer", "minimum": 1 },
+                "recoveryMs": { "type": "integer", "minimum": 0 },
+                "senders": { "type": "integer", "minimum": 0 }
+            }
+        },
+        "phases": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "baselineEndMs",
+                "baselineStartMs",
+                "chaosEndMs",
+                "chaosStartMs",
+                "recoveryEndMs",
+                "recoveryStartMs"
+            ],
+            "properties": {
+                "baselineEndMs": { "type": "integer" },
+                "baselineStartMs": { "type": "integer" },
+                "chaosEndMs": { "type": "integer" },
+                "chaosStartMs": { "type": "integer" },
+                "recoveryEndMs": { "type": "integer" },
+                "recoveryStartMs": { "type": "integer" }
+            },
+            "description": "Phase boundaries in milliseconds since the run epoch."
+        },
+        "probeGap": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "endMs", "expected", "reason", "startMs" ],
+            "properties": {
+                "endMs": { "type": "integer" },
+                "expected": {
+                    "type": "boolean",
+                    "description": "True when a fault was active that is expected to break the control channel."
+                },
+                "reason": { "type": "string" },
+                "startMs": { "type": "integer" }
+            }
+        },
+        "participant": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "clientGroup", "joinedAtMs", "mediaEstablishedAtMs", "name", "probeGaps", "role" ],
+            "properties": {
+                "clientGroup": {
+                    "type": "integer",
+                    "minimum": 1,
+                    "description": "The browser container hosting this participant. Network faults act on a whole group."
+                },
+                "failure": { "type": "string" },
+                "joinedAtMs": { "type": [ "integer", "null" ] },
+                "mediaEstablishedAtMs": {
+                    "type": [ "integer", "null" ],
+                    "description": "First sample with usable audio and video. Establishment time is this minus joinedAtMs."
+                },
+                "name": { "type": "string" },
+                "probeGaps": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/probeGap" }
+                },
+                "role": { "enum": [ "receiver", "sender" ] }
+            }
+        },
+        "impactBudget": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "allowsAudioOutage", "allowsVideoOutage", "recoveryBudgetMs" ],
+            "properties": {
+                "allowsAudioOutage": { "type": "boolean" },
+                "allowsVideoOutage": { "type": "boolean" },
+                "recoveryBudgetMs": { "type": "integer", "minimum": 0 }
+            },
+            "description": "What this fault is permitted to break. An interruption within budget is not a violation."
+        },
+        "fault": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "affectedParticipants",
+                "atMs",
+                "durationMs",
+                "healedAtMs",
+                "id",
+                "impact",
+                "injectedAtMs",
+                "params",
+                "scope",
+                "status",
+                "target",
+                "type"
+            ],
+            "properties": {
+                "affectedParticipants": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "atMs": {
+                    "type": "integer",
+                    "description": "Scheduled offset from the start of the chaos phase."
+                },
+                "durationMs": { "type": "integer", "minimum": 0 },
+                "healedAtMs": { "type": [ "integer", "null" ] },
+                "id": { "type": "string" },
+                "impact": { "$ref": "#/$defs/impactBudget" },
+                "injectedAtMs": { "type": [ "integer", "null" ] },
+                "params": {
+                    "type": "object",
+                    "additionalProperties": { "type": [ "boolean", "number", "string" ] }
+                },
+                "scope": { "enum": [ "bridge", "client-group", "participant" ] },
+                "skipReason": {
+                    "type": "string",
+                    "description": "Why the fault did not run. Present whenever status is skipped or failed."
+                },
+                "status": { "enum": [ "failed", "healed", "injected", "skipped" ] },
+                "target": { "type": "string" },
+                "type": { "$ref": "#/$defs/faultType" }
+            }
+        },
+        "outage": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "activeFaultIds",
+                "durationMs",
+                "endMs",
+                "id",
+                "mediaKind",
+                "overBudget",
+                "participant",
+                "recoveryMs",
+                "startMs"
+            ],
+            "properties": {
+                "activeFaultIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "durationMs": { "type": "integer", "minimum": 0 },
+                "endMs": {
+                    "type": [ "integer", "null" ],
+                    "description": "Null when media had not returned by the end of the scenario."
+                },
+                "id": { "type": "string" },
+                "mediaKind": { "$ref": "#/$defs/mediaKind" },
+                "overBudget": {
+                    "type": "boolean",
+                    "description": "True when the interruption exceeded what the active faults were allowed to cause. This is the field that decides pass or fail."
+                },
+                "participant": { "type": "string" },
+                "recoveryMs": { "type": [ "integer", "null" ] },
+                "startMs": { "type": "integer" }
+            }
+        },
+        "evidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "signal", "value" ],
+            "properties": {
+                "atMs": { "type": "integer" },
+                "detail": { "type": "string" },
+                "signal": {
+                    "type": "string",
+                    "description": "Dotted signal name, for example transport.iceConnectionState."
+                },
+                "value": { "type": [ "boolean", "number", "string", "null" ] }
+            }
+        },
+        "diagnosis": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "component",
+                "confidence",
+                "evidence",
+                "explanation",
+                "outageIds",
+                "remediation",
+                "ruleId",
+                "scenarioIds"
+            ],
+            "properties": {
+                "component": { "$ref": "#/$defs/component" },
+                "confidence": { "enum": [ "high", "low", "medium" ] },
+                "evidence": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/evidence" }
+                },
+                "explanation": { "type": "string" },
+                "outageIds": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Empty for run-level diagnoses."
+                },
+                "remediation": { "type": "string" },
+                "ruleId": {
+                    "type": "string",
+                    "description": "The rule that fired, for example BRIDGE_UNREACHABLE_AT_SCALE. UNDIAGNOSED means no rule recognised the signature."
+                },
+                "scenarioIds": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                }
+            }
+        },
+        "sloResult": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "actual",
+                "comparison",
+                "description",
+                "id",
+                "outcome",
+                "severity",
+                "threshold",
+                "unit"
+            ],
+            "properties": {
+                "actual": { "type": [ "number", "null" ] },
+                "comparison": { "enum": [ "max", "min" ] },
+                "description": { "type": "string" },
+                "detail": { "type": "string" },
+                "id": { "type": "string" },
+                "outcome": { "$ref": "#/$defs/outcome" },
+                "severity": {
+                    "enum": [ "error", "warn" ],
+                    "description": "Only error-severity failures fail the run."
+                },
+                "threshold": { "type": "number" },
+                "unit": { "type": "string" }
+            }
+        },
+        "healthGap": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "endMs", "startMs" ],
+            "properties": {
+                "endMs": { "type": [ "integer", "null" ] },
+                "startMs": { "type": "integer" }
+            }
+        },
+        "bridgeStatsSample": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "atMs" ],
+            "properties": {
+                "atMs": { "type": "integer" },
+                "conferences": { "type": "integer" },
+                "endpointsSendingAudio": { "type": "integer" },
+                "endpointsSendingVideo": { "type": "integer" },
+                "participants": { "type": "integer" }
+            }
+        },
+        "serverEvidence": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [ "bridgeHealthGaps", "bridgeLogMatches", "bridgeRestartCount", "bridgeStats" ],
+            "properties": {
+                "bridgeHealthGaps": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/healthGap" }
+                },
+                "bridgeLogMatches": {
+                    "type": "array",
+                    "items": { "type": "string" }
+                },
+                "bridgeRestartCount": { "type": "integer", "minimum": 0 },
+                "bridgeStats": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/bridgeStatsSample" }
+                }
+            },
+            "description": "What the deployment reported about itself, used to corroborate client-side observations."
+        },
+        "scenario": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+                "clientGroups",
+                "config",
+                "diagnoses",
+                "faults",
+                "outages",
+                "outcome",
+                "participants",
+                "phases",
+                "roomName",
+                "serverEvidence",
+                "skippedFaultKinds",
+                "sloResults"
+            ],
+            "properties": {
+                "clientGroups": {
+                    "type": "array",
+                    "items": { "type": "integer" }
+                },
+                "config": { "$ref": "#/$defs/scenarioConfig" },
+                "diagnoses": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/diagnosis" }
+                },
+                "error": { "type": "string" },
+                "faults": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/fault" }
+                },
+                "outages": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/outage" }
+                },
+                "outcome": { "$ref": "#/$defs/outcome" },
+                "participants": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/participant" }
+                },
+                "phases": { "$ref": "#/$defs/phases" },
+                "roomName": { "type": "string" },
+                "serverEvidence": { "$ref": "#/$defs/serverEvidence" },
+                "skipReason": { "type": "string" },
+                "skippedFaultKinds": {
+                    "type": "array",
+                    "items": { "type": "string" },
+                    "description": "Fault kinds that were applicable but did not fit the chaos window, so were never exercised. Reported rather than dropped silently."
+                },
+                "sloResults": {
+                    "type": "array",
+                    "items": { "$ref": "#/$defs/sloResult" }
+                }
+            }
+        }
+    }
+}

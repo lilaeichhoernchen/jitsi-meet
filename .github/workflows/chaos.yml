@@ -1,0 +1,166 @@
+name: Chaos Tests
+
+# Establishes conferences of several sizes against a Jitsi deployment the workflow brings up itself,
+# injects faults on a seed-reproducible schedule, and grades the result against explicit objectives.
+#
+# Two entry points:
+#   * `analysis` and `chaos` run on pull requests touching the harness, and on master. The chaos job
+#     runs the 2, 3 and 10 participant tiers.
+#   * `chaos-large` runs nightly and on demand, and is the way to run the 25 participant tier — it
+#     needs roughly 10 cores and 13GB, so it takes a `runner` input for a larger machine.
+
+on:
+  pull_request:
+    paths:
+      - 'tests/chaos/**'
+      - '.github/workflows/chaos.yml'
+  push:
+    branches:
+      - master
+    paths:
+      - 'tests/chaos/**'
+      - '.github/workflows/chaos.yml'
+  schedule:
+    # Nightly, off the hour to avoid the crowd.
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+    inputs:
+      tiers:
+        description: 'Participant counts to run, comma separated (2, 3, 10, 25 are defined)'
+        required: false
+        default: '2,3,10'
+      seed:
+        description: 'Seed for the fault schedule; the same seed reproduces the same run'
+        required: false
+        default: '1'
+      duration_scale:
+        description: 'Multiplier for every phase duration; below 1 for a quicker run'
+        required: false
+        default: '1'
+      runner:
+        description: 'Runner label. Use a larger machine for the 25 participant tier.'
+        required: false
+        default: 'ubuntu-latest'
+
+concurrency:
+  group: chaos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  analysis:
+    name: Typecheck, lint and unit tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm install
+      - name: Typecheck
+        run: npm run tsc:chaos
+      - name: Lint
+        run: npx eslint --ext .ts,.js --max-warnings 0 tests/chaos
+      - name: Unit tests
+        # Covers the health model, interruption detection, the diagnostic rules, the objectives and the
+        # scheduler. All pure logic, so it runs without Docker and fails fast.
+        run: npm run chaos:test
+      - name: Schedule dry run
+        # Proves every tier can produce a schedule, and prints it, without starting a container.
+        run: npm run chaos -- --dry-run --tiers 2,3,10,25
+        env:
+          CHAOS_SKIP_PREFLIGHT: 'true'
+
+  chaos:
+    name: Chaos (tiers 2, 3, 10)
+    needs: analysis
+    if: github.event_name == 'pull_request' || github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm install
+      - name: Show host capacity
+        # Recorded because an oversubscribed host produces failures that look like deployment faults.
+        run: |
+          nproc
+          free -m
+          docker version --format '{{.Server.Version}}'
+      - name: Run chaos suite
+        run: npm run chaos -- --tiers 2,3,10 --seed 1
+        env:
+          # A hosted runner has fewer cores than the 10 participant tier would like. The preflight check
+          # warns rather than refusing, and the warning is in the log if a video objective looks odd.
+          CHAOS_SKIP_PREFLIGHT: 'true'
+          # Pin the deployment images for a reproducible gate. `stable` is the floating tag; replace it
+          # with an explicit stable-NNNN tag to freeze the deployment under test.
+          CHAOS_JITSI_TAG: stable
+      - name: Summarise
+        if: always()
+        run: |
+          if [ -f test-results/chaos/summary.txt ]; then
+            {
+              echo '```'
+              cat test-results/chaos/summary.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: chaos-results
+          # report.json is the machine-readable result; the rest is what you need to investigate a
+          # failure without reproducing it.
+          path: test-results/chaos
+          retention-days: 14
+
+  chaos-large:
+    name: Chaos (nightly / on demand)
+    needs: analysis
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ${{ github.event.inputs.runner || 'ubuntu-latest' }}
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+      - uses: actions/setup-node@53b83947a5a98c8d113130e565377fae1a50d02f  # v6.3.0
+        with:
+          node-version-file: '.nvmrc'
+          cache: 'npm'
+      - run: npm install
+      - name: Show host capacity
+        run: |
+          nproc
+          free -m
+          docker version --format '{{.Server.Version}}'
+      - name: Run chaos suite
+        run: |
+          npm run chaos -- \
+            --tiers "${{ github.event.inputs.tiers || '2,3,10' }}" \
+            --seed "${{ github.event.inputs.seed || github.run_number }}" \
+            --duration-scale "${{ github.event.inputs.duration_scale || '1' }}"
+        env:
+          CHAOS_SKIP_PREFLIGHT: 'true'
+          CHAOS_JITSI_TAG: stable
+      - name: Summarise
+        if: always()
+        run: |
+          if [ -f test-results/chaos/summary.txt ]; then
+            {
+              echo '```'
+              cat test-results/chaos/summary.txt
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - name: Upload results
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02  # v4
+        with:
+          name: chaos-results-${{ github.run_id }}
+          path: test-results/chaos
+          retention-days: 30

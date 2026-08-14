@@ -1,0 +1,27 @@
+# Network-administration sidecar for the chaos harness.
+#
+# Every network fault is applied by starting a throwaway container that joins the *target's* network
+# namespace:
+#
+#   docker run --rm --network container:<target> --cap-add NET_ADMIN <this image> tc qdisc ...
+#
+# Changes made this way are namespace state, so they outlive the sidecar. This has three advantages
+# over running the tools inside the target itself:
+#
+#   * It works against images that do not ship network tools. jitsi/jvb has no `tc`, and the Selenium
+#     browser images have no `iptables`, so there would otherwise be nothing to exec.
+#   * No image needs modifying and no NET_ADMIN capability needs granting to the browser or bridge
+#     containers, which keeps the capability confined to a short-lived helper.
+#   * One mechanism covers both the browsers and the bridge, so the fault injectors have a single
+#     code path.
+#
+# Built by tests/chaos/infra/netem.ts before the first fault is injected.
+
+FROM alpine:3.21
+
+# iproute2 provides `ip` and `tc`; iptables provides the UDP media-port block.
+RUN apk add --no-cache iproute2 iptables
+
+# The harness always supplies the command to run.
+ENTRYPOINT []
+CMD [ "true" ]

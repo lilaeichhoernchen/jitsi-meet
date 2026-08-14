@@ -1,0 +1,122 @@
+# Reference Jitsi deployment used as the system under test by the chaos harness.
+#
+# This is intentionally minimal and ephemeral: no volumes are persisted, so every run starts from
+# a clean state, and every service gets a static address on a private bridge network so that the
+# bridge can advertise a deterministic candidate address.
+#
+# SECURITY: the XMPP secrets below are fixed literals. That is safe *only* because this stack is
+# ephemeral, lives on a private Docker network, and publishes its ports on 127.0.0.1 exclusively.
+# Do not reuse this file, or these secrets, for anything reachable from outside the host.
+#
+# Brought up by tests/chaos/infra/sut.ts. Always used together with docker-compose.clients.yml so
+# that both the SUT and the browsers share one network.
+
+x-jitsi-xmpp: &jitsi-xmpp
+  ENABLE_AUTH: 0
+  ENABLE_GUESTS: 1
+  ENABLE_XMPP_WEBSOCKET: 1
+  JICOFO_AUTH_USER: focus
+  JICOFO_AUTH_PASSWORD: chaos-focus-secret
+  JVB_AUTH_USER: jvb
+  JVB_AUTH_PASSWORD: chaos-jvb-secret
+  JVB_BREWERY_MUC: jvbbrewery
+  PUBLIC_URL: https://web/
+  TZ: UTC
+  XMPP_AUTH_DOMAIN: auth.meet.jitsi
+  XMPP_BOSH_URL_BASE: http://xmpp.meet.jitsi:5280
+  XMPP_DOMAIN: meet.jitsi
+  XMPP_INTERNAL_MUC_DOMAIN: internal-muc.meet.jitsi
+  XMPP_MUC_DOMAIN: muc.meet.jitsi
+  XMPP_SERVER: xmpp.meet.jitsi
+
+services:
+  prosody:
+    image: jitsi/prosody:${CHAOS_JITSI_TAG:-stable}
+    container_name: ${CHAOS_DOCKER_PROJECT:-jitsi-chaos}-prosody
+    environment:
+      <<: *jitsi-xmpp
+    # Published so the harness can gate readiness and so a developer can inspect the BOSH endpoint.
+    ports:
+      - "127.0.0.1:${CHAOS_PROSODY_HTTP_PORT:-5280}:5280"
+    networks:
+      chaos:
+        ipv4_address: 10.77.0.10
+        aliases:
+          # jicofo, jvb and web all reach Prosody under this name (XMPP_SERVER), and the
+          # certificates the images generate are issued for the XMPP domain aliases.
+          - xmpp.meet.jitsi
+          - meet.jitsi
+          - auth.meet.jitsi
+          - muc.meet.jitsi
+          - internal-muc.meet.jitsi
+    restart: "no"
+
+  jicofo:
+    image: jitsi/jicofo:${CHAOS_JITSI_TAG:-stable}
+    container_name: ${CHAOS_DOCKER_PROJECT:-jitsi-chaos}-jicofo
+    depends_on:
+      - prosody
+    environment:
+      <<: *jitsi-xmpp
+      JICOFO_ENABLE_HEALTH_CHECKS: 1
+    # No port is published: Jicofo binds its health endpoint to loopback inside the container, so the
+    # harness probes it from within this container's network namespace instead. See infra/sut.ts.
+    networks:
+      chaos:
+        ipv4_address: 10.77.0.11
+    restart: "no"
+
+  jvb:
+    image: jitsi/jvb:${CHAOS_JITSI_TAG:-stable}
+    container_name: ${CHAOS_DOCKER_PROJECT:-jitsi-chaos}-jvb
+    depends_on:
+      - prosody
+    environment:
+      <<: *jitsi-xmpp
+      # The browsers run inside this same network, so the bridge must advertise its container
+      # address rather than a host address. A static IP keeps this deterministic and lets the
+      # diagnostics assert which address a client actually connected to.
+      JVB_ADVERTISE_IPS: 10.77.0.12
+      JVB_PORT: 10000
+      # Exposes /about/health and /colibri/stats on port 8080. The harness polls both and attaches
+      # the results to outage diagnoses as server-side evidence.
+      JVB_ENABLE_APIS: rest,colibri
+    ports:
+      - "127.0.0.1:${CHAOS_JVB_HTTP_PORT:-8080}:8080"
+    networks:
+      chaos:
+        ipv4_address: 10.77.0.12
+    # The udp_block and jvb_restart faults manipulate this container, so it must not be restarted
+    # by Docker behind the harness's back.
+    restart: "no"
+
+  web:
+    image: jitsi/web:${CHAOS_JITSI_TAG:-stable}
+    container_name: ${CHAOS_DOCKER_PROJECT:-jitsi-chaos}-web
+    depends_on:
+      - prosody
+    environment:
+      <<: *jitsi-xmpp
+      DISABLE_HTTPS: 0
+      ENABLE_HTTP_REDIRECT: 0
+      ENABLE_LETSENCRYPT: 0
+      ENABLE_P2P: 1
+    ports:
+      - "127.0.0.1:${CHAOS_WEB_HTTPS_PORT:-8443}:443"
+    networks:
+      chaos:
+        ipv4_address: 10.77.0.13
+        aliases:
+          - web
+    restart: "no"
+
+networks:
+  chaos:
+    name: ${CHAOS_DOCKER_PROJECT:-jitsi-chaos}_chaos
+    driver: bridge
+    ipam:
+      config:
+        # A fixed subnet keeps JVB_ADVERTISE_IPS deterministic and lets the diagnostics assert
+        # which address and port a client actually connected to (10.77.0.12:10000 for the bridge).
+        - subnet: 10.77.0.0/24
+          gateway: 10.77.0.1

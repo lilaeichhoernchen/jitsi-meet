@@ -4,6 +4,11 @@
         "../globals.d.ts",
         "./globals.d.ts"
     ],
+    // The chaos harness is a Node program with its own project at tests/chaos/tsconfig.json, rather
+    // than part of the browser-targeted test suite.
+    "exclude": [
+        "chaos"
+    ],
     "extends": "../tsconfig.web",
     "compilerOptions": {
         "types": [
